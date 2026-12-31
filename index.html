@@ -2003,6 +2003,9 @@
         updateFareStatusUi();
 
         // Re-apply fares & route map to currently open route if any
+        if (state.selectedRoute) {
+          renderRouteDetailHeader();
+        }
         if (state.selectedRoute && state.activeStops.length > 0) {
           applyFaresToActiveStops();
           renderRouteDetailHeader();
@@ -2300,10 +2303,30 @@
         unified.forEach(r => { r.regions = inferRegions(r); });
         unified.sort(naturalRouteSort);
         state.routes = unified;
-        const kmbSet = new Set(unified.filter(r => r.op === 'KMB').map(r => String(r.route).toUpperCase()));
-        for (const r of unified) {
-          if (r.op === 'CTB' && kmbSet.has(String(r.route).toUpperCase())) {
-            state.jointRoutesSet.add(String(r.route).toUpperCase());
+        if (state.fareDbStatus !== 'ready') {
+          const normTerm = s => String(s || '').replace(/[（(][^）)]*[）)]/g, '').replace(/[\s\-・·]/g, '').toLowerCase();
+          const kmbByCode = new Map();
+          for (const r of unified) {
+            if (r.op !== 'KMB') continue;
+            const code = String(r.route).toUpperCase();
+            if (!kmbByCode.has(code)) kmbByCode.set(code, []);
+            kmbByCode.get(code).push(r);
+          }
+          for (const r of unified) {
+            if (r.op !== 'CTB') continue;
+            const code = String(r.route).toUpperCase();
+            const kList = kmbByCode.get(code);
+            if (!kList) continue;
+            const cDest = normTerm(r.destTc || r.destEn);
+            const cOrig = normTerm(r.origTc || r.origEn);
+            const hasMatchingTermini = kList.some(kr => {
+              const kDest = normTerm(kr.destTc || kr.destEn);
+              const kOrig = normTerm(kr.origTc || kr.origEn);
+              const dMatch = cDest && kDest && (cDest === kDest || cDest.includes(kDest) || kDest.includes(cDest));
+              const oMatch = cOrig && kOrig && (cOrig === kOrig || cOrig.includes(kOrig) || kOrig.includes(cOrig));
+              return dMatch && oMatch;
+            });
+            if (hasMatchingTermini) state.jointRoutesSet.add(code);
           }
         }
         state.apiFailedCount = failures;

@@ -1032,6 +1032,7 @@
       const STORAGE_KEYS = {
         BOOKMARKS: 'hk_transit_eta_bookmarks_v1',
         SAVED_PLACES: 'hk_transit_eta_saved_places_v1',
+        LAST_NEARBY_CENTER: 'hk_transit_eta_last_nearby_v1',
         THEME: 'hk_transit_eta_theme_v1',
         LANG: 'hk_transit_eta_lang_v1',
       };
@@ -1702,11 +1703,19 @@
 
       async function hydrateFromIndexedDb() {
         try {
-          const [idbBm, idbPlaces] = await Promise.all([
+          const [idbBm, idbPlaces, idbLastNearby] = await Promise.all([
             idbGet(STORAGE_KEYS.BOOKMARKS),
-            idbGet(STORAGE_KEYS.SAVED_PLACES)
+            idbGet(STORAGE_KEYS.SAVED_PLACES),
+            idbGet(STORAGE_KEYS.LAST_NEARBY_CENTER)
           ]);
           let changed = false;
+          if (idbLastNearby && Number.isFinite(Number(idbLastNearby.lat)) && Number.isFinite(Number(idbLastNearby.lng))) {
+            const cur = state.nearbyCenter;
+            if (Math.abs(cur.lat - 22.3193) < 0.0001 && Math.abs(cur.lng - 114.1694) < 0.0001) {
+              state.nearbyCenter = { lat: Number(idbLastNearby.lat), lng: Number(idbLastNearby.lng) };
+              if (state.activeTab === 'nearby') renderNearbyView();
+            }
+          }
           if (Array.isArray(idbBm) && idbBm.length > 0 && state.bookmarks.length === 0) {
             state.bookmarks = idbBm;
             changed = true;
@@ -3267,6 +3276,43 @@
         });
       }
 
+      function mergeJointKmbCtbRouteList(routes) {
+        const kmbByRoute = new Map();
+        const out = [];
+        for (const r of routes) {
+          if (r.op === 'KMB') {
+            const copy = { ...r, isJointMerged: false };
+            const code = String(r.route).toUpperCase();
+            if (!kmbByRoute.has(code)) kmbByRoute.set(code, []);
+            kmbByRoute.get(code).push(copy);
+            out.push(copy);
+          } else if (r.op === 'CTB') {
+            const code = String(r.route).toUpperCase();
+            const kmbList = kmbByRoute.get(code);
+            let matchedKmb = null;
+            if (kmbList && kmbList.length > 0) {
+              const cDest = normalizeStopNameForMatch(r.destTc || r.destEn);
+              const cOrig = normalizeStopNameForMatch(r.origTc || r.origEn);
+              matchedKmb = kmbList.find(k => {
+                const kDest = normalizeStopNameForMatch(k.destTc || k.destEn);
+                const kOrig = normalizeStopNameForMatch(k.origTc || k.origEn);
+                const destMatch = cDest && kDest && (cDest === kDest || cDest.includes(kDest) || kDest.includes(cDest));
+                const origMatch = cOrig && kOrig && (cOrig === kOrig || cOrig.includes(kOrig) || kOrig.includes(cOrig));
+                return destMatch || (origMatch && state.jointRoutesSet && state.jointRoutesSet.has(code));
+              });
+            }
+            if (matchedKmb) {
+              matchedKmb.isJointMerged = true;
+            } else {
+              out.push(r);
+            }
+          } else {
+            out.push(r);
+          }
+        }
+        return out;
+      }
+
       function renderRouteList() {
         const container = document.getElementById('route-list');
         const summaryEl = document.getElementById('route-list-summary');
@@ -3293,7 +3339,8 @@
           return;
         }
 
-        const filtered = getFilteredRoutes();
+        const rawFiltered = getFilteredRoutes();
+        const filtered = state.operatorFilter === 'ALL' ? mergeJointKmbCtbRouteList(rawFiltered) : rawFiltered;
         summaryEl.textContent = t('routesFound', filtered.length, state.routes.length);
 
         if (filtered.length === 0) {
@@ -3333,7 +3380,9 @@
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-16 shrink-0 flex flex-col items-start gap-1">
                 <span class="text-lg font-extrabold font-mono tracking-tight leading-none ${isSelected ? 'text-sky-600 dark:text-sky-400' : ''}">${escHtml(r.route)}</span>
-                ${getOpBadgeHtml(r.op, r.region)}
+                ${r.isJointMerged
+                  ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200 tracking-wide">${state.lang === 'tc' ? '九巴/城巴' : 'KMB/CTB'}</span>`
+                  : getOpBadgeHtml(r.op, r.region)}
               </div>
               <div class="min-w-0">
                 <div class="text-sm font-semibold truncate">${escHtml(subtitle)}</div>
@@ -7054,6 +7103,7 @@
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
         state.nearbyCenter = { lat, lng };
         state.nearbySelectedStopId = null;
+        safeSetStorage(STORAGE_KEYS.LAST_NEARBY_CENTER, { lat, lng });
         const badge = document.getElementById('nearby-coords-badge');
         if (badge) badge.textContent = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
         const preview = document.getElementById('nearby-save-coords-preview');
@@ -8374,6 +8424,10 @@
         if (!loadedFromUrl) {
           state.bookmarks = safeGetStorage(STORAGE_KEYS.BOOKMARKS, []);
           state.savedPlaces = safeGetStorage(STORAGE_KEYS.SAVED_PLACES, []);
+        }
+        const lastNearby = safeGetStorage(STORAGE_KEYS.LAST_NEARBY_CENTER, null);
+        if (lastNearby && Number.isFinite(Number(lastNearby.lat)) && Number.isFinite(Number(lastNearby.lng))) {
+          state.nearbyCenter = { lat: Number(lastNearby.lat), lng: Number(lastNearby.lng) };
         }
         state.darkMode = safeGetStorage(STORAGE_KEYS.THEME, false);
         state.lang = safeGetStorage(STORAGE_KEYS.LANG, 'tc');

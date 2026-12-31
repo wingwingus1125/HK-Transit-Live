@@ -335,7 +335,7 @@
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span id="detail-op-badge" class="px-2 py-0.5 rounded-md text-[11px] font-bold tracking-wide"></span>
-                      <span id="detail-route-num" class="text-xl sm:text-2xl font-extrabold tracking-tight font-mono leading-none"></span>
+                      <span id="detail-route-num" style="touch-action:manipulation;" title="雙按開啟官方路線網頁" class="text-xl sm:text-2xl font-extrabold tracking-tight font-mono leading-none cursor-pointer select-none hover:text-sky-600 dark:hover:text-sky-400 transition"></span>
                       <span id="detail-full-fare" class="hidden px-2 py-0.5 rounded-md text-[11px] font-bold font-mono bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300"></span>
                       <span id="detail-service-tag" class="hidden px-2 py-0.5 rounded-full text-[11px] font-semibold bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300"></span>
                     </div>
@@ -455,8 +455,8 @@
                   <span id="mtr-detail-color-bar" class="w-2 h-9 rounded-full shrink-0"></span>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <h2 id="mtr-detail-name" class="text-lg sm:text-xl font-extrabold tracking-tight leading-none"></h2>
-                      <span id="mtr-detail-code" class="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold text-white"></span>
+                      <h2 id="mtr-detail-name" style="touch-action:manipulation;" title="雙按開啟港鐵官方網頁" class="text-lg sm:text-xl font-extrabold tracking-tight leading-none cursor-pointer select-none hover:opacity-80 transition"></h2>
+                      <span id="mtr-detail-code" style="touch-action:manipulation;" title="雙按開啟港鐵官方網頁" class="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold text-white cursor-pointer select-none hover:opacity-85 transition"></span>
                     </div>
                     <div id="mtr-detail-termini" class="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate"></div>
                   </div>
@@ -4880,6 +4880,66 @@
         });
 
         // Bookmarks grid actions (up/down reorder, remove & triple-tap stop name for Google Maps)
+        function getOfficialRouteUrl(op, routeCode, routeId) {
+          const isEn = state.lang === 'en';
+          const code = encodeURIComponent(String(routeCode || '').trim());
+          if (op === 'KMB') {
+            return `https://search.kmb.hk/KMBWebSite/?action=routesearch&route=${code}&lang=${isEn ? 'en' : 'zh-hk'}`;
+          }
+          if (op === 'CTB') {
+            return `https://mobile.citybus.com.hk/nwp3/?f=1&ds=${code}&dsmode=1&l=${isEn ? '1' : '0'}`;
+          }
+          if (op === 'GMB') {
+            if (routeId) {
+              return `https://h2-app-rr.hkemobility.gov.hk/ris_page/get_gmb_detail.php?route_id=${encodeURIComponent(String(routeId))}&lang=${isEn ? 'EN' : 'TC'}`;
+            }
+            return `https://www.hkemobility.gov.hk/${isEn ? 'en' : 'tc'}/public-transport/gmb`;
+          }
+          if (op === 'MTR') {
+            return `https://www.mtr.com.hk/${isEn ? 'en' : 'ch'}/customer/services/train_service_index.html`;
+          }
+          return '';
+        }
+
+        function openOfficialRoutePage(op, routeCode, routeId) {
+          const url = getOfficialRouteUrl(op, routeCode, routeId);
+          if (!url) return;
+          showToast(state.lang === 'tc' ? '正在開啟官方路線網頁…' : 'Opening official route page…');
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+
+        const routeTitleDoubleTap = { key: '', time: 0 };
+        function bindOfficialDoubleTap(el, getTargetFn) {
+          if (!el) return;
+          el.addEventListener('click', () => {
+            const info = getTargetFn();
+            if (!info || !info.op) return;
+            const key = `${info.op}|${info.route || ''}`;
+            const now = Date.now();
+            if (routeTitleDoubleTap.key === key && (now - routeTitleDoubleTap.time) <= 420) {
+              routeTitleDoubleTap.key = '';
+              routeTitleDoubleTap.time = 0;
+              openOfficialRoutePage(info.op, info.route, info.routeId);
+            } else {
+              routeTitleDoubleTap.key = key;
+              routeTitleDoubleTap.time = now;
+            }
+          });
+        }
+
+        bindOfficialDoubleTap(document.getElementById('detail-route-num'), () => {
+          const r = state.selectedRoute;
+          if (!r) return null;
+          const activeDir = state.selectedDirections[state.activeDirectionIdx];
+          return { op: r.op, route: r.route, routeId: activeDir?.routeId || '' };
+        });
+        bindOfficialDoubleTap(document.getElementById('mtr-detail-name'), () => (
+          state.selectedMtrLine ? { op: 'MTR', route: state.selectedMtrLine } : null
+        ));
+        bindOfficialDoubleTap(document.getElementById('mtr-detail-code'), () => (
+          state.selectedMtrLine ? { op: 'MTR', route: state.selectedMtrLine } : null
+        ));
+
         const bmDoubleTapState = { id: '', time: 0 };
         function jumpToBookmarkRoute(bm) {
           if (!bm) return;

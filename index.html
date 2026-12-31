@@ -1033,6 +1033,7 @@
         BOOKMARKS: 'hk_transit_eta_bookmarks_v1',
         SAVED_PLACES: 'hk_transit_eta_saved_places_v1',
         LAST_NEARBY_CENTER: 'hk_transit_eta_last_nearby_v1',
+        FARE_DB_CACHE: 'hk_transit_eta_faredb_cache_v1',
         THEME: 'hk_transit_eta_theme_v1',
         LANG: 'hk_transit_eta_lang_v1',
       };
@@ -1943,36 +1944,9 @@
       // =========================================================================
       // FARE DATABASE LOADING & PER-STOP FARE MATCHING (DATA.GOV.HK via hkbus)
       // =========================================================================
-      async function loadFareDatabase() {
-        if (state.demoMode || state.fareDbStatus === 'ready' || state.fareDbStatus === 'loading') return;
-        state.fareDbStatus = 'loading';
-        updateFareStatusUi();
-
-        let data = null;
-        try {
-          data = await fetchJson(API.FARE_DB_PRIMARY, 25000);
-        } catch (e1) {
-          try {
-            data = await fetchJson(API.FARE_DB_FALLBACK, 25000);
-          } catch (e2) {
-            state.fareDbStatus = 'failed';
-            updateFareStatusUi();
-            if (state.nearbyStopsCatalog.length === 0) {
-              buildNearbyFallbackCatalog();
-            }
-            if (state.activeTab === 'nearby') {
-              renderNearbyView();
-            }
-            return;
-          }
-        }
-
+      function applyLoadedFareDatabase(data) {
         const routeList = data?.routeList;
-        if (!routeList || typeof routeList !== 'object') {
-          state.fareDbStatus = 'failed';
-          updateFareStatusUi();
-          return;
-        }
+        if (!routeList || typeof routeList !== 'object') return false;
 
         const idx = new Map();
         const jPairs = new Map();
@@ -2028,15 +2002,68 @@
         state.fareDbStatus = 'ready';
         updateFareStatusUi();
 
-        // Re-apply fares to currently open route if any
+        // Re-apply fares & route map to currently open route if any
         if (state.selectedRoute && state.activeStops.length > 0) {
           applyFaresToActiveStops();
           renderRouteDetailHeader();
           renderStopsList();
           renderRouteMap(routeLoadSeq, true);
         }
+        // Auto-refresh Stop Other Routes modal if user already clicked ⓘ while loading
+        const srModal = document.getElementById('stop-routes-modal');
+        if (srModal && !srModal.classList.contains('hidden') && stopRoutesModalStop && mtrInterchangeModalItems.length === 0) {
+          openStopRoutesModal(stopRoutesModalStop);
+        }
         if (state.activeTab === 'nearby') {
           renderNearbyView();
+        }
+        return true;
+      }
+
+      async function loadFareDatabase(forceNetwork = false) {
+        if (state.demoMode || state.fareDbStatus === 'loading') return;
+        if (!forceNetwork && state.fareDbStatus === 'ready') return;
+        state.fareDbStatus = 'loading';
+        updateFareStatusUi();
+
+        // 1. Try instant IndexedDB cache first (12h TTL) so mobile loads fares & stop info immediately
+        let usedCache = false;
+        if (!forceNetwork) {
+          try {
+            const cached = await idbGet(STORAGE_KEYS.FARE_DB_CACHE);
+            if (cached && cached.data && cached.ts) {
+              const ageMs = Date.now() - Number(cached.ts);
+              if (applyLoadedFareDatabase(cached.data)) {
+                usedCache = true;
+                if (ageMs < 12 * 3600 * 1000) return; // Fresh enough
+              }
+            }
+          } catch (e) {}
+        }
+
+        // 2. Fetch fresh routeFareList.min.json (primary + fallback)
+        let data = null;
+        try {
+          data = await fetchJson(API.FARE_DB_PRIMARY, 35000);
+        } catch (e1) {
+          try {
+            data = await fetchJson(API.FARE_DB_FALLBACK, 35000);
+          } catch (e2) {
+            if (!usedCache) {
+              state.fareDbStatus = 'failed';
+              updateFareStatusUi();
+              if (state.nearbyStopsCatalog.length === 0) buildNearbyFallbackCatalog();
+              if (state.activeTab === 'nearby') renderNearbyView();
+            }
+            return;
+          }
+        }
+
+        if (applyLoadedFareDatabase(data)) {
+          try { idbSet(STORAGE_KEYS.FARE_DB_CACHE, { ts: Date.now(), data }); } catch (e) {}
+        } else if (!usedCache) {
+          state.fareDbStatus = 'failed';
+          updateFareStatusUi();
         }
       }
 
@@ -5100,6 +5127,9 @@
 
       function openStopRoutesModal(stop) {
         stopRoutesModalStop = stop;
+        if (!state.demoMode && (state.fareDbStatus === 'idle' || state.fareDbStatus === 'failed')) {
+          loadFareDatabase(true);
+        }
         const mySeq = ++stopRoutesModalSeq;
         stopRoutesModalItems = gatherRoutesForStop(stop);
 
@@ -8440,6 +8470,7 @@
         bindBackupEvents();
         applyLanguageToDom();
         startTimers();
+        loadFareDatabase();
         loadAllRoutes();
         hydrateFromIndexedDb();
       }

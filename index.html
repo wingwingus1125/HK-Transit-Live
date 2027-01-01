@@ -1856,7 +1856,7 @@
           '筲箕灣', '杏花邨', '柴灣', '小西灣', '堅尼地城', '西營盤', '上環', '香港仔', '鴨脷洲',
           '華富', '華貴', '數碼港', '薄扶林', '山頂', '赤柱', '淺水灣', '石澳', '跑馬地', '港澳碼頭',
           '摩星嶺', '黃竹坑', '海怡半島', '利東', '香港站', '摩頓台', '寶馬山', '渣甸山', '置富',
-          '田灣', '石排灣', '會展', '勵德', '南區', '海洋公園', 'CENTRAL', 'ADMIRALTY', 'WAN CHAI',
+          '田灣', '石排灣', '會展', '勵德', '南區', '海洋公園', 'CENTRAL (FERRY', 'CENTRAL (EXCHANGE', 'CENTRAL (MACAU', 'CENTRAL (MACAO', 'CENTRAL (STAR', 'CENTRAL (TAMAR', 'CENTRAL (HONG KONG', 'CENTRAL STATION', 'ADMIRALTY', 'WAN CHAI',
           'CAUSEWAY BAY', 'NORTH POINT', 'QUARRY BAY', 'SAI WAN HO', 'SHAU KEI WAN', 'CHAI WAN',
           'SIU SAI WAN', 'KENNEDY TOWN', 'ABERDEEN', 'AP LEI CHAU', 'CYBERPORT', 'STANLEY', 'THE PEAK',
           'HAPPY VALLEY', 'WONG CHUK HANG', 'SOUTH HORIZONS', 'POK FU LAM', 'SHEUNG WAN', 'TIN HAU'
@@ -1865,7 +1865,7 @@
           '旺角', '深水埗', '長沙灣', '荔枝角', '美孚', '石硤尾', '太子', '油麻地', '佐敦', '尖沙咀',
           '紅磡', '土瓜灣', '何文田', '九龍城', '九龍塘', '樂富', '黃大仙', '鑽石山', '慈雲山', '新蒲崗',
           '彩虹', '九龍灣', '牛頭角', '觀塘', '藍田', '油塘', '秀茂坪', '順天', '順利', '安達', '安泰',
-          '寶達', '麗晶', '啟德', '奧運', '大角咀', '九龍站', '西九龍', '又一城', '蘇屋', '明愛醫院',
+          '寶達', '麗晶', '啟業', '啟德', '奧運', '大角咀', '九龍站', '西九龍', '又一城', '蘇屋', '明愛醫院',
           '伊利沙伯', '廣華', '聯合醫院', '樂華', '竹園', '橫頭磡', '坪石', '彩雲', '鯉魚門', '海麗',
           '白田', '南昌', '愛民', '麗閣', '澤安', 'MONG KOK', 'SHAM SHUI PO', 'CHEUNG SHA WAN',
           'LAI CHI KOK', 'MEI FOO', 'TSIM SHA TSUI', 'HUNG HOM', 'TO KWA WAN', 'HO MAN TIN',
@@ -1891,11 +1891,21 @@
         if (obj.op === 'GMB' && obj.region && ['HKI', 'KLN', 'NT'].includes(obj.region)) {
           return [obj.region];
         }
-        const text = `${obj.origTc || ''} ${obj.destTc || ''} ${obj.stopNameTc || ''} ${(obj.origEn || '').toUpperCase()} ${(obj.destEn || '').toUpperCase()} ${(obj.stopNameEn || '').toUpperCase()}`;
+        const tcText = `${obj.origTc || ''} ${obj.destTc || ''} ${obj.stopNameTc || ''}`.trim();
+        const enText = `${(obj.origEn || '').toUpperCase()} ${(obj.destEn || '').toUpperCase()} ${(obj.stopNameEn || '').toUpperCase()}`.trim();
         const found = [];
         for (const reg of ['KLN', 'HKI', 'NT']) {
-          if (HK_REGION_KEYWORDS[reg].some(kw => text.includes(kw))) {
+          const hitTc = tcText && HK_REGION_KEYWORDS[reg].some(kw => /[\u4e00-\u9fff]/.test(kw) && tcText.includes(kw));
+          const hitEn = !tcText && enText && HK_REGION_KEYWORDS[reg].some(kw => !/[\u4e00-\u9fff]/.test(kw) && enText.includes(kw));
+          if (hitTc || hitEn) {
             found.push(reg);
+          }
+        }
+        if (found.length === 0 && enText) {
+          for (const reg of ['KLN', 'HKI', 'NT']) {
+            if (HK_REGION_KEYWORDS[reg].some(kw => !/[\u4e00-\u9fff]/.test(kw) && enText.includes(kw))) {
+              found.push(reg);
+            }
           }
         }
         const rNum = String(obj.route || '').toUpperCase();
@@ -2005,6 +2015,9 @@
         // Re-apply fares & route map to currently open route if any
         if (state.selectedRoute) {
           renderRouteDetailHeader();
+        }
+        if (state.activeTab === 'bookmarks') {
+          renderBookmarksView();
         }
         if (state.selectedRoute && state.activeStops.length > 0) {
           applyFaresToActiveStops();
@@ -3225,11 +3238,109 @@
         renderBookmarksView();
       }
 
+      function district18ToRegion(dCode) {
+        const d = HK_DISTRICTS_18.find(x => x.code === dCode);
+        return d ? d.region : null;
+      }
+
+      function getBookmarkRemainingRegions(bm) {
+        if (!bm) return ['KLN'];
+        if (bm.op === 'GMB' && bm.region && ['HKI', 'KLN', 'NT'].includes(bm.region)) {
+          return [bm.region];
+        }
+        if (bm.op === 'MTR') {
+          const coords = MTR_CORE_COORDS[bm.staCode];
+          if (coords) {
+            const dCode = inferHkDistrict18(bm.stopNameTc, bm.stopNameEn, coords[0], coords[1]);
+            const reg = district18ToRegion(dCode);
+            if (reg) return [reg];
+          }
+          const dList = MTR_LINE_DISTRICTS_18[bm.lineCode] || [];
+          const regs = [...new Set(dList.map(district18ToRegion).filter(Boolean))];
+          return regs.length > 0 ? regs : ['KLN'];
+        }
+
+        // 1. Authoritative: inspect ONLY the boarding stop and remaining downstream stops in state.plannerRoutes
+        if (Array.isArray(state.plannerRoutes) && state.plannerRoutes.length > 0) {
+          const rUp = String(bm.route || '').toUpperCase();
+          const cands = state.plannerRoutes.filter(pr =>
+            String(pr.route || '').toUpperCase() === rUp &&
+            (pr.op === bm.op || (Array.isArray(pr.ops) && pr.ops.includes(bm.op)))
+          );
+          let matchedPr = null;
+          let boardIdx = -1;
+          const bmNormStop = normalizeStopNameForMatch(bm.stopNameTc || bm.stopNameEn);
+          const bmNormDest = normalizeStopNameForMatch(bm.destTc || bm.destEn);
+
+          // Prefer direction whose destination matches bm.destTc
+          const orderedCands = [...cands].sort((a, b) => {
+            const aDest = normalizeStopNameForMatch(a.destTc || a.destEn);
+            const bDest = normalizeStopNameForMatch(b.destTc || b.destEn);
+            const aHit = bmNormDest && aDest && (aDest === bmNormDest || aDest.includes(bmNormDest) || bmNormDest.includes(aDest)) ? 1 : 0;
+            const bHit = bmNormDest && bDest && (bDest === bmNormDest || bDest.includes(bmNormDest) || bmNormDest.includes(bDest)) ? 1 : 0;
+            if (bHit !== aHit) return bHit - aHit;
+            const aBound = bm.bound && a.bound === bm.bound ? 1 : 0;
+            const bBound = bm.bound && b.bound === bm.bound ? 1 : 0;
+            return bBound - aBound;
+          });
+
+          for (const pr of orderedCands) {
+            if (!Array.isArray(pr.stops) || pr.stops.length === 0) continue;
+            let idx = bm.stopId ? pr.stops.findIndex(s => String(s.stopId) === String(bm.stopId)) : -1;
+            if (idx < 0 && Number.isFinite(bm.lat) && Number.isFinite(bm.lng)) {
+              let bestD = 90;
+              for (let i = 0; i < pr.stops.length; i++) {
+                const st = pr.stops[i];
+                if (!Number.isFinite(st.lat) || !Number.isFinite(st.lng)) continue;
+                const d = haversineMeters(bm.lat, bm.lng, st.lat, st.lng);
+                if (d < bestD) { bestD = d; idx = i; }
+              }
+            }
+            if (idx < 0 && bmNormStop) {
+              idx = pr.stops.findIndex(s => normalizeStopNameForMatch(s.nameTc || s.nameEn) === bmNormStop);
+            }
+            if (idx >= 0) {
+              matchedPr = pr;
+              boardIdx = idx;
+              break;
+            }
+          }
+
+          if (matchedPr && boardIdx >= 0) {
+            const remRegs = [];
+            for (let i = boardIdx; i < matchedPr.stops.length; i++) {
+              const st = matchedPr.stops[i];
+              if (!Number.isFinite(st.lat) || !Number.isFinite(st.lng)) continue;
+              const dCode = inferHkDistrict18(st.nameTc, st.nameEn, st.lat, st.lng);
+              const reg = district18ToRegion(dCode);
+              if (reg && !remRegs.includes(reg)) remRegs.push(reg);
+            }
+            if (remRegs.length > 0) return remRegs;
+          }
+        }
+
+        // 2. Fallback (before route DB loads): use ONLY boarding stop coord + destination (never origin or blind 1xx/6xx/9xx HKI)
+        const fallbackRegs = [];
+        if (Number.isFinite(bm.lat) && Number.isFinite(bm.lng)) {
+          const dCode = inferHkDistrict18(bm.stopNameTc, bm.stopNameEn, bm.lat, bm.lng);
+          const reg = district18ToRegion(dCode);
+          if (reg && !fallbackRegs.includes(reg)) fallbackRegs.push(reg);
+        }
+        const destTc = `${bm.destTc || ''} ${bm.stopNameTc || ''}`.trim();
+        for (const reg of ['KLN', 'HKI', 'NT']) {
+          if (destTc && HK_REGION_KEYWORDS[reg].some(kw => /[\u4e00-\u9fff]/.test(kw) && destTc.includes(kw))) {
+            if (!fallbackRegs.includes(reg)) fallbackRegs.push(reg);
+          }
+        }
+        if (fallbackRegs.length > 0) return fallbackRegs;
+        return bm.op === 'CTB' ? ['HKI'] : ['KLN'];
+      }
+
       function getFilteredBookmarks() {
         return state.bookmarks.filter(bm => {
           if (state.bmOpFilter !== 'ALL' && bm.op !== state.bmOpFilter) return false;
           if (state.bmRegionFilter !== 'ALL') {
-            const regs = Array.isArray(bm.regions) && bm.regions.length > 0 ? bm.regions : inferRegions(bm);
+            const regs = getBookmarkRemainingRegions(bm);
             if (!regs.includes(state.bmRegionFilter)) return false;
           }
           return true;
@@ -3693,8 +3804,9 @@
             <div class="flex items-center justify-between gap-1.5">
               <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                 <span class="text-lg font-extrabold font-mono leading-none">${escHtml(bm.op === 'MTR' ? bm.staCode : bm.route)}</span>
-                ${getOpBadgeHtml(bm.op, bm.region, bm.lineColor, mtrLineLbl)}
-                ${getRegionBadgeHtml(regs)}
+                ${((bm.op === 'KMB' || bm.op === 'CTB') && state.jointRoutesSet && state.jointRoutesSet.has(String(bm.route || '').toUpperCase()))
+                  ? `<span class="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200 tracking-wide">${state.lang === 'tc' ? '九巴/城巴' : 'KMB/CTB'}</span>`
+                  : getOpBadgeHtml(bm.op, bm.region, bm.lineColor, mtrLineLbl)}
                 ${formatFareVal(bm.fare) ? `<span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">${escHtml(formatFareVal(bm.fare))}</span>` : ''}
               </div>
               <div class="flex items-center gap-0.5 shrink-0">
@@ -3719,7 +3831,7 @@
                 class="bm-stop-name text-left text-[13px] font-bold text-slate-800 dark:text-slate-100 hover:text-sky-600 dark:hover:text-sky-400 leading-tight truncate transition">
                 ${escHtml(stopName)}
               </button>
-              ${destName ? `<span class="text-[11px] text-slate-400 dark:text-slate-500 truncate shrink-0 max-w-[45%]">${escHtml(t('toPrefix'))}${escHtml(destName)}</span>` : ''}
+              ${destName ? `<span class="text-[11px] font-semibold text-blue-600 dark:text-blue-400 truncate shrink-0 max-w-[45%]">${escHtml(t('toPrefix'))}${escHtml(destName)}</span>` : ''}
             </div>
           </div>
 
@@ -3767,7 +3879,7 @@
           const order = ['KLN', 'HKI', 'NT'];
           const sections = order.map(reg => {
             const items = filtered.filter(bm => {
-              const regs = Array.isArray(bm.regions) && bm.regions.length > 0 ? bm.regions : inferRegions(bm);
+              const regs = getBookmarkRemainingRegions(bm);
               return regs[0] === reg;
             });
             if (items.length === 0) return '';
